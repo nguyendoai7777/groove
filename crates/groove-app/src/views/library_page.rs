@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use groove_core::model::CategoryRef;
+use groove_core::settings::LibraryTab;
 use groove_core::t;
 use groove_library::actor::{LibraryError, LibraryEvent, OpenFailure, OpenStatus, ProgressKind};
 use groove_library::covers::CoverStore;
@@ -92,6 +93,20 @@ enum Tab {
 
 impl Tab {
     const ALL: [Tab; 2] = [Tab::Albums, Tab::Folders];
+
+    fn saved(tab: LibraryTab) -> Tab {
+        match tab {
+            LibraryTab::Albums => Tab::Albums,
+            LibraryTab::Folders => Tab::Folders,
+        }
+    }
+
+    fn to_saved(self) -> LibraryTab {
+        match self {
+            Tab::Albums => LibraryTab::Albums,
+            Tab::Folders => LibraryTab::Folders,
+        }
+    }
 
     fn index(self) -> usize {
         Tab::ALL.iter().position(|&t| t == self).unwrap_or(0)
@@ -165,7 +180,8 @@ impl LibraryPage {
             albums: Items::default(),
             folders: Items::default(),
             playlists: Items::default(),
-            tab: Tab::Albums,
+            // remember-ui-place: tab lúc thoát app.
+            tab: app::try_settings(cx).map(|s| Tab::saved(s.library_tab)).unwrap_or(Tab::Albums),
             selected: None,
             importing: false,
             rescanning: false,
@@ -286,10 +302,18 @@ impl LibraryPage {
         self.route = route;
         self.focus_list = matches!(route, Route::Category(_));
         if section_changed && !matches!(route, Route::Category(_)) {
-            self.tab = Tab::Albums;
+            self.set_tab(Tab::Albums, cx);
             self.selected = None;
         }
         cx.notify();
+    }
+
+    /// Đổi tab và nhớ cho lần mở app sau (ghi lặng: chỉ trang này vẽ nó).
+    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab != tab {
+            self.tab = tab;
+            app::try_store_settings_quietly(cx, |s| s.library_tab = tab.to_saved());
+        }
     }
 
     /// Đang nhập thư mục: thêm ô chờ "Importing..." đầu lưới My Music (task 17 gọi).
@@ -546,7 +570,7 @@ impl LibraryPage {
                 .tab(t!("library.tab.folders"))
                 .selected(self.tab.index())
                 .on_change(cx.listener(|this, ix: &usize, _, cx| {
-                    this.tab = Tab::ALL.get(*ix).copied().unwrap_or(Tab::Albums);
+                    this.set_tab(Tab::ALL.get(*ix).copied().unwrap_or(Tab::Albums), cx);
                     this.selected = None;
                     cx.notify();
                 }))

@@ -15,7 +15,7 @@
 //!
 //! Hộp nằm trong cây của khung như bảng lệnh (`Slot::Settings`), dựng một lần ở `install`.
 
-use groove_core::settings::{EqSettings, LayoutStyle, Settings, ThemeChoice, UiFont};
+use groove_core::settings::{EqSettings, LayoutStyle, Settings, SettingsPane, ThemeChoice, UiFont};
 use groove_core::t;
 use materiant::button::Button;
 use materiant::effect::ripple::{RippleConfig, RippleExt};
@@ -80,6 +80,26 @@ impl SettingsTab {
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+
+    fn saved(pane: SettingsPane) -> SettingsTab {
+        match pane {
+            SettingsPane::General => SettingsTab::General,
+            SettingsPane::Eq => SettingsTab::Eq,
+            SettingsPane::Keybindings => SettingsTab::Keybindings,
+            SettingsPane::Library => SettingsTab::Library,
+            SettingsPane::About => SettingsTab::About,
+        }
+    }
+
+    fn to_saved(self) -> SettingsPane {
+        match self {
+            SettingsTab::General => SettingsPane::General,
+            SettingsTab::Eq => SettingsPane::Eq,
+            SettingsTab::Keybindings => SettingsPane::Keybindings,
+            SettingsTab::Library => SettingsPane::Library,
+            SettingsTab::About => SettingsPane::About,
+        }
     }
 }
 
@@ -166,9 +186,11 @@ impl SettingsDialog {
         &self.roots
     }
 
-    /// Mở hộp: nhớ giá trị hiện có, nạp vào các tab, về tab đầu.
+    /// Mở hộp: nhớ giá trị hiện có, nạp vào các tab, về tab đang mở lúc đóng lần trước (kể cả lần mở app trước —
+    /// `settings.settings_tab`, remember-ui-place).
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_at(SettingsTab::General, window, cx);
+        let tab = SettingsTab::saved(app::settings(cx).settings_tab);
+        self.open_at(tab, window, cx);
     }
 
     /// Mở hộp ở `tab` (menu macOS Giới thiệu / Kiểm tra cập nhật ⇒ `About`); đang mở thì chỉ chuyển tab.
@@ -180,6 +202,7 @@ impl SettingsDialog {
         let settings = app::settings(cx).clone();
         self.opened = Some(Snapshot::of(&settings));
         self.tab = tab;
+        Self::remember_tab(tab, cx);
         self.general.update(cx, |general, cx| general.show(&settings, window, cx));
         let eq = settings.eq.clone();
         self.eq.update(cx, |panel, cx| panel.show(eq, cx));
@@ -193,7 +216,17 @@ impl SettingsDialog {
     fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
+            Self::remember_tab(tab, cx);
             cx.notify();
+        }
+    }
+
+    /// Ghi tab ngay khi đổi, không đợi lúc đóng: OK, Huỷ, Esc, bấm lớp phủ hay tắt app đều giữ đúng tab. Huỷ không trả tab
+    /// về (`Snapshot` không có nó). Ghi lặng: không view nào khác vẽ theo khoá này.
+    fn remember_tab(tab: SettingsTab, cx: &mut App) {
+        let pane = tab.to_saved();
+        if app::settings(cx).settings_tab != pane {
+            app::store_settings_quietly(cx, |s| s.settings_tab = pane);
         }
     }
 
@@ -642,7 +675,7 @@ mod tests {
         loudness_until(&rig, cx, "về phẳng", |l| l > SOUND && (l - flat).abs() < flat * 0.15);
     }
 
-    /// C2 — mở hộp nạp đúng giá trị đang có vào các ô, về tab đầu.
+    /// C2 — mở hộp nạp đúng giá trị đang có vào các ô; lần đầu ở tab đầu.
     #[gpui::test]
     fn c2_open_shows_the_current_values(cx: &mut TestAppContext) {
         let (rig, cx) = rig(cx);
@@ -762,6 +795,41 @@ mod tests {
         cx.simulate_click(point(footer.origin.x + px(20.), footer.center().y), Default::default());
         draw(cx);
         assert!(is_open(&rig, cx));
+    }
+
+    /// remember-ui-place — mở lại hộp ở tab đang mở lúc đóng, dù đóng bằng OK, Huỷ hay Esc; tab ghi vào cài đặt nên còn
+    /// qua lần mở app sau. Huỷ không trả tab về.
+    #[gpui::test]
+    fn reopening_returns_to_the_last_tab(cx: &mut TestAppContext) {
+        let (rig, cx) = rig(cx);
+        open(&rig, cx);
+        rig.dialog.update_in(cx, |d, _, cx| d.select_tab(SettingsTab::Eq, cx));
+        assert_eq!(settings(cx).settings_tab, SettingsPane::Eq);
+        cancel(&rig, cx);
+        open(&rig, cx);
+        assert_eq!(rig.dialog.read_with(cx, |d, _| d.tab()), SettingsTab::Eq);
+
+        rig.dialog.update_in(cx, |d, _, cx| d.select_tab(SettingsTab::Library, cx));
+        confirm(&rig, cx);
+        open(&rig, cx);
+        assert_eq!(rig.dialog.read_with(cx, |d, _| d.tab()), SettingsTab::Library);
+
+        rig.dialog.update_in(cx, |d, _, cx| d.select_tab(SettingsTab::Keybindings, cx));
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(!is_open(&rig, cx));
+        assert_eq!(settings(cx).settings_tab, SettingsPane::Keybindings);
+        open(&rig, cx);
+        assert_eq!(rig.dialog.read_with(cx, |d, _| d.tab()), SettingsTab::Keybindings);
+    }
+
+    /// Lần mở app sau: tab đã lưu trong cài đặt là tab đầu tiên hộp mở.
+    #[gpui::test]
+    fn opens_at_the_tab_saved_by_the_previous_run(cx: &mut TestAppContext) {
+        let (rig, cx) = rig(cx);
+        cx.update(|_, cx| app::store_settings_quietly(cx, |s| s.settings_tab = SettingsPane::About));
+        open(&rig, cx);
+        assert_eq!(rig.dialog.read_with(cx, |d, _| d.tab()), SettingsTab::About);
     }
 
     /// C5b — Esc coi như Huỷ, như bấm nền.

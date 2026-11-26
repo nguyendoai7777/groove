@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::i18n::{self, Language};
+use crate::model::CategoryRef;
 use crate::paths;
 
 pub const EQ_BAND_COUNT: usize = 10;
@@ -80,7 +81,8 @@ impl LayoutStyle {
     pub const ALL: [LayoutStyle; 2] = [LayoutStyle::Cards, LayoutStyle::Grid];
 }
 
-/// Trang mở lại khi khởi động; không nhớ tham số xem danh sách (đặc tả 1.1).
+/// Mục cột trái mở lại khi khởi động. Danh sách bài đang xem (album, thư mục, playlist) nhớ riêng ở
+/// `Settings::last_category` (remember-ui-place, 26/11/2026; đặc tả 1.1 cũ không nhớ).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartPage {
@@ -88,6 +90,37 @@ pub enum StartPage {
     MyMusic,
     NowPlaying,
     Playlists,
+}
+
+impl StartPage {
+    /// Mục cột trái chứa danh sách bài của `category`: playlist ở Playlists, album / thư mục ở My Music.
+    pub fn of_category(category: CategoryRef) -> StartPage {
+        match category {
+            CategoryRef::Playlist(_) => StartPage::Playlists,
+            CategoryRef::Album(_) | CategoryRef::Folder(_) => StartPage::MyMusic,
+        }
+    }
+}
+
+/// Tab của trang My Music (lưới album hay thư mục) lúc thoát app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryTab {
+    #[default]
+    Albums,
+    Folders,
+}
+
+/// Tab của hộp Settings mở lần gần nhất; lần mở sau về đúng tab đó (remember-ui-place).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsPane {
+    #[default]
+    General,
+    Eq,
+    Keybindings,
+    Library,
+    About,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +292,11 @@ pub struct Settings {
     pub volume_step: u8,
     pub eq: EqSettings,
     pub last_active_route: StartPage,
+    /// Danh sách bài đang xem lúc thoát, nằm dưới `last_active_route`; mở lại thì vào thẳng danh sách đó, mục đã bị xoá thì
+    /// rơi về lưới của `last_active_route`. `None`: đang ở lưới / Now Playing.
+    pub last_category: Option<CategoryRef>,
+    pub library_tab: LibraryTab,
+    pub settings_tab: SettingsPane,
     /// `None`: dùng `DEFAULT_KEYBINDINGS`, để phím mới của bản sau tới được người chưa từng sửa.
     pub custom_keybindings: Option<Vec<KeyBinding>>,
     pub side_nav_collapsed: bool,
@@ -282,6 +320,9 @@ impl Default for Settings {
             volume_step: 2,
             eq: EqSettings::default(),
             last_active_route: StartPage::default(),
+            last_category: None,
+            library_tab: LibraryTab::default(),
+            settings_tab: SettingsPane::default(),
             custom_keybindings: None,
             side_nav_collapsed: false,
             window: None,
@@ -323,6 +364,10 @@ impl Settings {
         self.seek_step = self.seek_step.max(1);
         self.volume_step = self.volume_step.clamp(1, 100);
         self.eq.sanitize();
+        // Tệp sửa tay: danh sách không thuộc mục cột trái đã lưu thì bỏ, mở lại ở lưới của mục đó.
+        if self.last_category.is_some_and(|category| StartPage::of_category(category) != self.last_active_route) {
+            self.last_category = None;
+        }
         // materiant đổi tên preset Black Pink thành deeppink (03/11/2026).
         if self.theme_preset == "black-pink" {
             self.theme_preset = "deeppink".into();
@@ -541,6 +586,53 @@ mod tests {
         assert_eq!(s.eq.preset, EqPreset::Flat);
         assert_eq!(s.last_active_route, StartPage::MyMusic);
         assert!(!s.side_nav_collapsed);
+    }
+
+    /// remember-ui-place: tệp của bản trước thiếu ba khoá vẫn đọc được, về mặc định; ghi xong đọc lại đủ.
+    #[test]
+    fn ui_place_survives_a_restart_and_old_files_lack_it() {
+        let dir = crate::test_dir::TestDir::new();
+        let path = temp_file(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"lastActiveRoute": "playlists", "volume": 30}"#).unwrap();
+        let old = Settings::load_from(&path);
+        assert_eq!(old.last_active_route, StartPage::Playlists);
+        assert_eq!(
+            (old.last_category, old.library_tab, old.settings_tab),
+            (None, LibraryTab::Albums, SettingsPane::General)
+        );
+
+        let s = Settings {
+            last_active_route: StartPage::Playlists,
+            last_category: Some(CategoryRef::Playlist(7)),
+            library_tab: LibraryTab::Folders,
+            settings_tab: SettingsPane::Eq,
+            ..Settings::default()
+        };
+        s.save_to(&path).unwrap();
+        let json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["lastCategory"]["playlist"], 7);
+        assert_eq!(json["libraryTab"], "folders");
+        assert_eq!(json["settingsTab"], "eq");
+        assert_eq!(Settings::load_from(&path), s);
+    }
+
+    /// Giá trị lạ (bản sau thêm tab) hay danh sách lệch mục cột trái thì về mặc định, không bỏ cả tệp.
+    #[test]
+    fn unknown_or_inconsistent_ui_place_falls_back() {
+        let dir = crate::test_dir::TestDir::new();
+        let path = temp_file(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"settingsTab": "plugins", "libraryTab": 3, "lastCategory": {"album": 2}, "lastActiveRoute": "now_playing", "volume": 30}"#).unwrap();
+        let s = Settings::load_from(&path);
+        assert_eq!(s.volume, 30);
+        assert_eq!(s.settings_tab, SettingsPane::General);
+        assert_eq!(s.library_tab, LibraryTab::Albums);
+        assert_eq!(s.last_active_route, StartPage::NowPlaying);
+        assert_eq!(s.last_category, None, "album không nằm dưới Now Playing");
+
+        std::fs::write(&path, r#"{"lastCategory": {"folder": 4}}"#).unwrap();
+        assert_eq!(Settings::load_from(&path).last_category, Some(CategoryRef::Folder(4)));
     }
 
     #[test]

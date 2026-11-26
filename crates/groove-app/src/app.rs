@@ -74,12 +74,16 @@ pub fn run(dev: DevArgs) {
         install_settings(settings, saver, cx);
 
         let display_id = dev.display_id(cx);
-        let start = Route::from_start_page(self::settings(cx).last_active_route);
+        // remember-ui-place: mở lại đúng màn đã xem lúc thoát, kể cả danh sách bài (mục đã xoá ⇒ `CategoryGone` lùi về lưới).
+        let start = {
+            let s = self::settings(cx);
+            History::restore(s.last_active_route, s.last_category)
+        };
         let bounds = Bounds::centered(display_id, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
         let options = main_window_options(bounds, display_id, !dev.background);
         // Task 27: vị trí đã lưu, phải có trước khi mở cửa sổ.
         let options = crate::window_state::restore(options, cx);
-        let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| Shell::new(start, cx)));
+        let opened = gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| Shell::with_history(start, cx)));
         let (handle, shell) = match opened {
             Ok(opened) => opened,
             Err(err) => {
@@ -310,6 +314,18 @@ pub fn store_settings_quietly(cx: &mut App, change: impl FnOnce(&mut Settings)) 
     }
 }
 
+/// Cài đặt toàn app nếu đã cài (test của một view lẻ thì chưa).
+pub fn try_settings(cx: &App) -> Option<&Settings> {
+    cx.try_global::<SettingsStore>().map(|store| store.entity.read(cx))
+}
+
+/// [`store_settings_quietly`] khi đã cài cài đặt; test của một view lẻ thì bỏ qua.
+pub fn try_store_settings_quietly(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    if cx.has_global::<SettingsStore>() {
+        store_settings_quietly(cx, change);
+    }
+}
+
 /// Sửa cài đặt: thông báo cho view đang quan sát, lưu (debounce), theme / ngôn ngữ / kiểu chia vùng đổi thì áp ngay.
 pub fn update_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     let entity = cx.global::<SettingsStore>().entity.clone();
@@ -423,12 +439,17 @@ pub struct Shell {
 impl EventEmitter<ShellEvent> for Shell {}
 
 impl Shell {
+    #[cfg(test)]
     pub fn new(start: Route, cx: &mut Context<Self>) -> Shell {
+        Shell::with_history(History::new(start), cx)
+    }
+
+    pub fn with_history(history: History, cx: &mut Context<Self>) -> Shell {
         // Cài đặt đổi (cột trái thu / mở từ nơi khác) thì vẽ lại.
         let settings = cx.global::<SettingsStore>().entity.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         Shell {
-            history: History::new(start),
+            history,
             slots: Slots::default(),
             title_override: None,
             window_title: SharedString::default(),
@@ -465,9 +486,14 @@ impl Shell {
         let route = self.history.current();
         // Tiêu đề riêng (bài đang phát) chỉ đúng ở màn đặt nó; đổi màn là về tên trang, view sẽ đặt lại nếu cần.
         self.title_override = None;
-        let page = route.start_page();
-        if settings(cx).last_active_route != page {
-            update_settings(cx, |s| s.last_active_route = page);
+        // Shell tự `notify` dưới đây; không vẽ gì khác theo hai khoá này nên ghi lặng.
+        let (page, category) = (route.start_page(), route.category());
+        let saved = settings(cx);
+        if (saved.last_active_route, saved.last_category) != (page, category) {
+            store_settings_quietly(cx, |s| {
+                s.last_active_route = page;
+                s.last_category = category;
+            });
         }
         cx.emit(ShellEvent::RouteChanged(route));
         cx.notify();
@@ -824,9 +850,12 @@ mod tests {
             materiant::init(cx);
             install_settings(settings, None, cx);
         });
-        let start = Route::from_start_page(cx.read(|cx| self::settings(cx).last_active_route));
+        let start = cx.read(|cx| {
+            let s = self::settings(cx);
+            History::restore(s.last_active_route, s.last_category)
+        });
         let window = cx.add_window(|window, cx| {
-            let shell = cx.new(|cx| Shell::new(start, cx));
+            let shell = cx.new(|cx| Shell::with_history(start, cx));
             Root::new(shell, window, cx)
         });
         let shell = window.update(cx, |root, _, _| root.view().clone().downcast::<Shell>().unwrap()).unwrap();
@@ -908,19 +937,37 @@ mod tests {
         assert_eq!(cx.update(|_, cx| settings(cx).last_active_route), StartPage::MyMusic);
     }
 
-    /// C4 — xem danh sách một category thì tô sáng mục cha, và không được nhớ lại ở lần mở sau.
+    /// C4 — xem danh sách một category thì tô sáng mục cha, và nhớ cả danh sách cho lần mở sau (remember-ui-place).
     #[gpui::test]
-    fn category_route_keeps_parent_highlight_and_is_not_saved(cx: &mut TestAppContext) {
+    fn category_route_keeps_parent_highlight_and_is_saved(cx: &mut TestAppContext) {
         let (shell, events, cx) = open(cx, Settings::default());
         let list = Route::Category(CategoryRef::Playlist(4));
         shell.update(cx, |s, cx| s.navigate(list, cx));
         assert_eq!(route(&shell, cx), list);
         assert_eq!(cx.update(|_, cx| settings(cx).last_active_route), StartPage::Playlists);
+        assert_eq!(cx.update(|_, cx| settings(cx).last_category), Some(CategoryRef::Playlist(4)));
         assert_eq!(events.borrow().last(), Some(&ShellEvent::RouteChanged(list)));
         // Điều hướng tới đúng màn đang ở thì không thêm bước, không phát sự kiện.
         let count = events.borrow().len();
         shell.update(cx, |s, cx| s.navigate(list, cx));
         assert_eq!(events.borrow().len(), count);
+    }
+
+    /// remember-ui-place — mở lại vào danh sách đã lưu, lùi về lưới chứa nó và quên danh sách.
+    #[gpui::test]
+    fn opens_at_the_saved_list_and_back_forgets_it(cx: &mut TestAppContext) {
+        let settings = Settings {
+            last_active_route: StartPage::MyMusic,
+            last_category: Some(CategoryRef::Album(9)),
+            ..Settings::default()
+        };
+        let (shell, _, cx) = open(cx, settings);
+        assert_eq!(route(&shell, cx), Route::Category(CategoryRef::Album(9)));
+        assert!(shell.read_with(cx, |s, _| s.can_back()));
+        // `CategoryGone` của mục đã xoá đi đường này (`library_ctl` gọi `go_back`).
+        shell.update(cx, |s, cx| s.back(cx));
+        assert_eq!(route(&shell, cx), Route::MyMusic);
+        assert_eq!(cx.update(|_, cx| self::settings(cx).last_category), None);
     }
 
     /// C5 — nút thu cột trái đổi `side_nav_collapsed`.
