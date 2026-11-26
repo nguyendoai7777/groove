@@ -351,7 +351,8 @@ pub enum ShellEvent {
     OpenSearch,
     /// Nút Settings ở đáy cột trái: mở hộp Settings (task 24).
     OpenSettings,
-    /// Menu macOS Giới thiệu / Kiểm tra cập nhật: hộp Settings ở thẻ Giới thiệu (groove-gd2_05).
+    /// Menu macOS Giới thiệu / Kiểm tra cập nhật: hộp Settings ở thẻ Giới thiệu (groove-gd2_05). Chỉ macOS có thanh menu.
+    #[cfg(target_os = "macos")]
     OpenAbout,
 }
 
@@ -713,10 +714,14 @@ pub fn bring_main_to_front(cx: &mut App) {
     }
 }
 
+/// Menu macOS Cài đặt… (`app_menu`); nút Settings ở cột trái phát thẳng `ShellEvent::OpenSettings`.
+#[cfg(target_os = "macos")]
 pub fn open_settings(cx: &mut App) {
     shell(cx).update(cx, |_, cx| cx.emit(ShellEvent::OpenSettings));
 }
 
+/// Menu macOS Giới thiệu / Kiểm tra cập nhật (`app_menu`).
+#[cfg(target_os = "macos")]
 pub fn open_about(cx: &mut App) {
     shell(cx).update(cx, |_, cx| cx.emit(ShellEvent::OpenAbout));
 }

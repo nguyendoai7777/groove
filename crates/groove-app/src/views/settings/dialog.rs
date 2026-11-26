@@ -381,6 +381,7 @@ pub fn install(window: AnyWindowHandle, cx: &mut App) {
         window
             .subscribe(&shell, cx, move |_, event: &ShellEvent, window, cx| match event {
                 ShellEvent::OpenSettings => dialog.update(cx, |dialog, cx| dialog.open(window, cx)),
+                #[cfg(target_os = "macos")]
                 ShellEvent::OpenAbout => dialog.update(cx, |dialog, cx| dialog.open_at(SettingsTab::About, window, cx)),
                 _ => {}
             })
