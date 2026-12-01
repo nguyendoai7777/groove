@@ -1,0 +1,21 @@
+{
+  "crates/groove-app/src/instance.rs": 527,
+  "crates/groove-app/src/library_ctl.rs": 969,
+  "crates/groove-app/src/platform/backdrop.rs": 579,
+  "crates/groove-app/src/player.rs": 1021,
+  "crates/groove-app/src/views/command_palette.rs": 606,
+  "crates/groove-app/src/views/library_page.rs": 806,
+  "crates/groove-app/src/views/metadata/dialog.rs": 634,
+  "crates/groove-app/src/views/now_playing.rs": 514,
+  "crates/groove-app/src/views/player_bar.rs": 658,
+  "crates/groove-app/src/views/queue_panel.rs": 518,
+  "crates/groove-app/src/views/save_as_dialog.rs": 712,
+  "crates/groove-app/src/views/settings/key_editor.rs": 501,
+  "crates/groove-app/src/views/song_list.rs": 733,
+  "crates/groove-audio/src/engine.rs": 771,
+  "crates/groove-core/src/settings.rs": 551,
+  "crates/groove-library/src/db/queries.rs": 753,
+  "crates/groove-library/src/indexer.rs": 827,
+  "crates/groove-library/src/metadata_ops.rs": 706,
+  "crates/groove-library/src/tags.rs": 1259
+}
