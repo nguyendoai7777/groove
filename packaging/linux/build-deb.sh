@@ -92,7 +92,7 @@ else
   exit 1
 fi
 cat > "$root/usr/share/doc/groovex/copyright" <<'EOF'
-Groovex is proprietary software. Copyright © 2026 Sandtechs (z0 team, sandtechs jsc.), https://sandtechs.com. Third-party licenses: /usr/share/doc/groovex/third-party.html
+Groovex is proprietary software. Copyright © 2026 Sandtechs, https://sandtechs.com. Third-party licenses: /usr/share/doc/groovex/third-party.html
 The ALSA library (libasound, LGPL-2.1-or-later) is not part of this package: it is a dependency installed by the system.
 EOF
 

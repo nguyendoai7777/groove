@@ -30,7 +30,7 @@ RequestExecutionLevel user
 
 !define APP_NAME "Groovex"
 ; D-21: nhà phát hành, trang chủ chung mọi app (`crates/groove-app/build.rs` cùng giá trị).
-!define PUBLISHER "z0 team, sandtechs jsc."
+!define PUBLISHER "Sandtechs"
 !define HOMEPAGE "https://sandtechs.com"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GrooveX"
 !define UNINST_EXE "uninstall.exe"

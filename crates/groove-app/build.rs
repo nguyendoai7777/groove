@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 const PRODUCT: &str = "Groovex";
 /// D-21: nhà phát hành, bản quyền chung mọi app (cùng `packaging/windows/groove.nsi`, `tests/packaging.rs` soát).
-const COMPANY: &str = "z0 team, sandtechs jsc.";
+const COMPANY: &str = "Sandtechs";
 const COPYRIGHT: &str = "Copyright © 2026 Sandtechs";
 
 fn main() {
